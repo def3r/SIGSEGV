@@ -1,3 +1,2 @@
 CompileFlags:
-  CompilationDatabase: None
   Add: [-I/usr/include/libxml2]
