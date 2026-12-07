@@ -15,8 +15,11 @@
 #include "llvm/Transforms/Utils/LCSSA.h"
 #include "llvm/Transforms/Utils/LoopSimplify.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/Support/raw_ostream.h>
 
-// CFG:
+// NOTE:
+// CFG Available at
 // Simplified: https://godbolt.org/z/r458o79EW
 // Actual:     https://godbolt.org/z/Tzrs1f9GG
 
@@ -38,8 +41,54 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
       if (subLoops.size() != 0) {
         errs() << "Subloop size: " << subLoops.size() << "\n";
       }
-      // Must contain 2 PHI nodes
-      BasicBlock* bb = loop->getHeader();
+
+      // NOTE: Must contain [ONLY] 2 PHI nodes
+      //
+      // TODO: Can [ONLY] be dropped?
+      BasicBlock *bb = loop->getHeader();
+      auto it_range = bb->phis();
+      SmallVector<BasicBlock::phi_iterator_impl<>, 2> phis{};
+      for (auto phi_it = it_range.begin(); phi_it != it_range.end(); phi_it++) {
+        if (phis.size() == 2) {
+          errs() << "More than 2 phis in the loop, exiting match\n";
+          return PreservedAnalyses::all();
+        }
+        phis.push_back(phi_it);
+      }
+
+      // NOTE: [ONLY] Two Phis
+      // 1. i32
+      // 2. ptr  TODO: do we check pointee ty?
+      for (auto phi : phis) {
+        PHINode &p = *phi;
+        unsigned int numIncVals = p.getNumIncomingValues();
+        Type *ty = p.getType();
+
+        // TODO: Only Allow numIncVals == 2
+
+        errs() << "Processing PHI: " << p.getName() << "\n";
+        errs() << "No of inc vals: " << numIncVals << "\n";
+        errs() << "PHI Ty        : " << *ty << "\n";
+
+        // TODO: Do we need to check if one edge is from pre-header of loop and
+        // the other is from the latch? Or is that implied somehow?
+
+        if (ty == IntegerType::getInt32Ty(F.getContext())) {
+          // The preheader edge should initialize to 0
+          for (unsigned int i = 0; i < numIncVals; i++) {
+            BasicBlock *bb = p.getIncomingBlock(i);
+            Value *val = p.getIncomingValue(i);
+            if (bb == loop->getLoopPreheader()) {
+              errs() << "Preheader block val: " << *val << "\n";
+              if (ConstantInt *CI = dyn_cast<ConstantInt>(val)) {
+                errs() << "Constant val is 0: " << CI->isZero() << "\n";
+              }
+            }
+          }
+        }
+
+        errs() << "\n";
+      }
     }
 
     return PreservedAnalyses::all();
