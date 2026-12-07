@@ -31,6 +31,11 @@ int maxcut_brute(vector<int> nodes, vector<pair<int, int>> edges) {
     if (crossing > best_val)
       best_val = crossing;
   }
+  // for (auto S : partitions) {
+  //   int crossing = 0;
+  //   if (crossing > best_val)
+  //     best_val = crossing;
+  // }
   return best_val;
 }
 

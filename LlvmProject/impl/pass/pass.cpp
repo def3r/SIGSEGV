@@ -16,6 +16,10 @@
 #include "llvm/Transforms/Utils/LoopSimplify.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
 
+// CFG:
+// Simplified: https://godbolt.org/z/r458o79EW
+// Actual:     https://godbolt.org/z/Tzrs1f9GG
+
 using namespace llvm;
 
 namespace {
@@ -25,9 +29,19 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
     if (Fname.find("maxcut_brute") == std::string::npos) {
       return PreservedAnalyses::all();
     }
-    LoopInfo LInfo = LoopAnalysis::Result();
 
-    F.dump();
+    LoopInfo &LInfo = AM.getResult<LoopAnalysis>(F);
+
+    for (Loop *loop : LInfo.getTopLevelLoops()) {
+      errs() << loop->getName() << " " << loop->getLoopDepth() << "\n";
+      auto subLoops = loop->getSubLoops();
+      if (subLoops.size() != 0) {
+        errs() << "Subloop size: " << subLoops.size() << "\n";
+      }
+      // Must contain 2 PHI nodes
+      BasicBlock* bb = loop->getHeader();
+    }
+
     return PreservedAnalyses::all();
   }
 };
