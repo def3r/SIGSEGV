@@ -16,6 +16,7 @@
 #include "llvm/Transforms/Utils/LoopSimplify.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
 #include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/InstrTypes.h>
 #include <llvm/Support/raw_ostream.h>
 
 // NOTE: CFG Available at
@@ -27,6 +28,10 @@ using namespace llvm;
 struct OuterLoop {
   BasicBlock::phi_iterator_impl<> itPartitionIt, itBestVal;
 };
+
+#define PASS_FAILED(msg)                                                       \
+  errs() << "EXIT: " << msg << "\n";                                           \
+  return PreservedAnalyses::all()
 
 namespace {
 struct TempPass : public RequiredPassInfoMixin<TempPass> {
@@ -57,8 +62,7 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
       SmallVector<BasicBlock::phi_iterator_impl<>, 2> phis{};
       for (auto phi_it = it_range.begin(); phi_it != it_range.end(); phi_it++) {
         if (phis.size() == 2) {
-          errs() << "More than 2 phis in the loop, exiting match\n";
-          return PreservedAnalyses::all();
+          PASS_FAILED("More than 2 phis in the loop, exiting match");
         }
         phis.push_back(phi_it);
       }
@@ -91,8 +95,7 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
               errs() << "Preheader block val: " << *val << "\n";
               ConstantInt *CI = dyn_cast<ConstantInt>(val);
               if (CI == nullptr || not CI->isZero()) {
-                errs() << "EXIT: Val coming from preheader must be a const 0\n";
-                return PreservedAnalyses::all();
+                PASS_FAILED("Val coming from preheader must be a const 0");
               }
             }
           }
@@ -101,9 +104,8 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
           // TODO: any checks for here?
           outerLoop.itPartitionIt = phi;
         } else {
-          errs() << "EXIT: Unknown ty for phi node: " << ty
-                 << "; must be int or ptr\n";
-          return PreservedAnalyses::all();
+          PASS_FAILED("Unknown ty for phi node: " << ty
+                                                  << "; must be int or ptr");
         }
 
         errs() << "\n";
@@ -114,23 +116,58 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
       Instruction *terminator = bb->getTerminator();
       CondBrInst *br = dyn_cast<CondBrInst>(terminator);
       if (br == nullptr) {
-        errs() << "EXIT: branch isntruction is not the terminator instr\n";
+        PASS_FAILED("EXIT: branch isntruction is not the terminator instr");
       }
 
       Value *cond = br->getCondition();
       unsigned numSucc = br->getNumSuccessors();
       // When will this be not 2?
       if (numSucc != 2) {
-        errs() << "EXIT: num of successors aren;t 2?";
-        return PreservedAnalyses::all();
+        PASS_FAILED("num of successors aren;t 2?");
       }
+      BasicBlock *brTrue = br->getSuccessor(0), *brFalse = br->getSuccessor(1);
 
       Instruction *condInst = dyn_cast<Instruction>(cond);
       if (condInst == nullptr) {
-        errs() << "EXIT: cond not an instr?";
-        return PreservedAnalyses::all();
+        PASS_FAILED("cond not an instr?");
       }
-      condInst->dump();
+      auto opcode = condInst->getOpcode();
+      CmpInst::Predicate predicate = CmpInst::Predicate::BAD_ICMP_PREDICATE;
+      if (opcode == Instruction::ICmp) {
+        auto cmpInst = cast<CmpInst>(condInst);
+        predicate = cmpInst->getPredicate();
+        Value *op0 = cmpInst->getOperand(0), *op1 = cmpInst->getOperand(1);
+        errs() << "Predicate: " << predicate << "\n";
+        // Check that one of the operand is phi with ptr ty
+        // TODO: Check that the other operand is vector::end?
+
+        // FIXME: Is this the right way to compare llvm::Value* ?
+        if (op0 != &(*outerLoop.itPartitionIt) and
+            op1 != &(*outerLoop.itPartitionIt)) {
+          PASS_FAILED("ICmp does not cmp a phi node");
+        }
+      }
+
+      // NOTE: Assuming we are comparing vec_it with vec::end,
+      // on branch cond true,
+      // an eq  predicate should branch to for.end
+      // an neq predicate should branch to nested for
+      if (predicate == CmpInst::Predicate::BAD_ICMP_PREDICATE) {
+        PASS_FAILED("BAD_ICMP_PREDICATE\n");
+      }
+      if (predicate == CmpInst::Predicate::ICMP_EQ) {
+        errs() << "body: " << brFalse->getName() << "\n";
+      } else if (predicate == CmpInst::Predicate::ICMP_NE) {
+        errs() << "body: " << brTrue->getName() << "\n";
+      } else {
+        PASS_FAILED("Unhandled case for predicate " << predicate);
+      }
+
+      // NOTE: Outer loop for.body allocates the subset over partition
+      // TODO: Do we check for allocations? (if they are of the correct ty?)
+
+      // Outer Loop Latch:
+      loop->getLoopLatch()->dump();
     }
 
     return PreservedAnalyses::all();
