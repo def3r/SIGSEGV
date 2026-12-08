@@ -18,12 +18,15 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/Support/raw_ostream.h>
 
-// NOTE:
-// CFG Available at
+// NOTE: CFG Available at
 // Simplified: https://godbolt.org/z/r458o79EW
 // Actual:     https://godbolt.org/z/Tzrs1f9GG
 
 using namespace llvm;
+
+struct OuterLoop {
+  BasicBlock::phi_iterator_impl<> itPartitionIt, itBestVal;
+};
 
 namespace {
 struct TempPass : public RequiredPassInfoMixin<TempPass> {
@@ -33,6 +36,7 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
       return PreservedAnalyses::all();
     }
 
+    OuterLoop outerLoop;
     LoopInfo &LInfo = AM.getResult<LoopAnalysis>(F);
 
     for (Loop *loop : LInfo.getTopLevelLoops()) {
@@ -42,9 +46,12 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
         errs() << "Subloop size: " << subLoops.size() << "\n";
       }
 
-      // NOTE: Must contain [ONLY] 2 PHI nodes
-      //
+      // NOTE: for outer loop
+      // Must contain [ONLY] 2 PHI nodes
+      // Must contain terminator instr as branch
+      // The condition must be an operation on vector PHINode
       // TODO: Can [ONLY] be dropped?
+
       BasicBlock *bb = loop->getHeader();
       auto it_range = bb->phis();
       SmallVector<BasicBlock::phi_iterator_impl<>, 2> phis{};
@@ -58,7 +65,8 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
 
       // NOTE: [ONLY] Two Phis
       // 1. i32
-      // 2. ptr  TODO: do we check pointee ty?
+      // 2. ptr
+      // TODO: do we check pointee ty?
       for (auto phi : phis) {
         PHINode &p = *phi;
         unsigned int numIncVals = p.getNumIncomingValues();
@@ -75,20 +83,54 @@ struct TempPass : public RequiredPassInfoMixin<TempPass> {
 
         if (ty == IntegerType::getInt32Ty(F.getContext())) {
           // The preheader edge should initialize to 0
+          // TODO: Do we also check the edge coming from for.end(?)
           for (unsigned int i = 0; i < numIncVals; i++) {
             BasicBlock *bb = p.getIncomingBlock(i);
             Value *val = p.getIncomingValue(i);
             if (bb == loop->getLoopPreheader()) {
               errs() << "Preheader block val: " << *val << "\n";
-              if (ConstantInt *CI = dyn_cast<ConstantInt>(val)) {
-                errs() << "Constant val is 0: " << CI->isZero() << "\n";
+              ConstantInt *CI = dyn_cast<ConstantInt>(val);
+              if (CI == nullptr || not CI->isZero()) {
+                errs() << "EXIT: Val coming from preheader must be a const 0\n";
+                return PreservedAnalyses::all();
               }
             }
           }
+          outerLoop.itBestVal = phi;
+        } else if (ty->isPointerTy()) {
+          // TODO: any checks for here?
+          outerLoop.itPartitionIt = phi;
+        } else {
+          errs() << "EXIT: Unknown ty for phi node: " << ty
+                 << "; must be int or ptr\n";
+          return PreservedAnalyses::all();
         }
 
         errs() << "\n";
       }
+
+      // NOTE: branch cond can be tricky, the comp can be on
+      // vec.begin == vec.end or vec.begin != vec.end
+      Instruction *terminator = bb->getTerminator();
+      CondBrInst *br = dyn_cast<CondBrInst>(terminator);
+      if (br == nullptr) {
+        errs() << "EXIT: branch isntruction is not the terminator instr\n";
+      }
+
+      Value *cond = br->getCondition();
+      unsigned numSucc = br->getNumSuccessors();
+      // When will this be not 2?
+      if (numSucc != 2) {
+        errs() << "EXIT: num of successors aren;t 2?";
+        return PreservedAnalyses::all();
+      }
+
+      Instruction *condInst = dyn_cast<Instruction>(cond);
+      if (condInst == nullptr) {
+        errs() << "EXIT: cond not an instr?";
+        return PreservedAnalyses::all();
+      }
+      condInst->dump();
     }
 
     return PreservedAnalyses::all();
