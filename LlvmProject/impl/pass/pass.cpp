@@ -21,13 +21,37 @@
 
 // NOTE: CFG Available at
 // Simplified: https://godbolt.org/z/r458o79EW
-// Actual:     https://godbolt.org/z/Tzrs1f9GG
+// Actual:     https://godbolt.org/z/Tvf71cG6b
 
 using namespace llvm;
 
 struct OuterLoop {
   BasicBlock::phi_iterator_impl<> itPartitionIt, itBestVal;
 };
+
+// Algorithm Recogonition ... or better, loop idiom recogonition.
+// Data:
+//   - vec<vec<int>> : a vec of partitions
+//   - i32           : best maxcut val
+//
+// Data Flow:
+// Control Flow:
+//
+// Constraints:
+// 1. Nested loop with depth 1 (outer loop and inner loop)
+// 2. Outer loop must iterate over the partitions vec
+//    - best_val i32 must be updated in the outer loop latch
+//    - because we canonicalize the loops:
+//      - best_val will have a PHINode in outer loop header
+//      - the iterator ptr to partition vec will have a PHINode in outer loop
+//      header
+// 3. iterator ptr PHINode must have `only`:
+//    - 2 entries: from loop preheader and loop latch
+//    - loop preheader: must init the iterator to vec::begin
+//    - loop latch: must incr the current iterator by 1
+//
+// - The entire loop structure must not have any side-effect. (because we will
+// be replacing the loops)
 
 #define PASS_FAILED(msg)                                                       \
   errs() << "EXIT: " << msg << "\n";                                           \
